@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { MessageCircle, Send, X } from "lucide-react";
+import { MessageCircle, Send, Smile, X } from "lucide-react";
 import { PLAYER_COLORS } from "@/lib/colors";
 import type { ChatMessage, PlayerId } from "@/lib/otrio";
 
@@ -15,7 +15,30 @@ interface ChatPanelProps {
   className?: string;
 }
 
-const QUICK_REPLIES = ["Nice move!", "Ooh, close!", "GG!", "Rematch?"];
+const QUICK_REPLIES = [
+  "Nice move! 👏",
+  "Ooh, close! 😬",
+  "GG! 🤝",
+  "Rematch? 🔁",
+];
+
+const EMOJI_PALETTE = [
+  "😂", "🔥", "👏", "😮", "🤔", "😎",
+  "🎉", "💀", "🤯", "👀", "🙌", "❤️",
+  "😤", "🤝", "🏆", "🎯", "😅", "🫡",
+  "👍", "👎", "😈", "🙏", "✨", "💯",
+];
+
+function isEmojiOnly(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.length > 14) return false;
+  // Strip emoji, variation selectors, ZWJ, and whitespace
+  const stripped = trimmed.replace(
+    /[\p{Emoji_Presentation}\p{Extended_Pictographic}\uFE0F\u200D\s]/gu,
+    ""
+  );
+  return stripped.length === 0;
+}
 
 function formatTime(timestamp: number): string {
   try {
@@ -38,7 +61,9 @@ export function ChatPanel({
   className = "",
 }: ChatPanelProps) {
   const [draft, setDraft] = useState("");
+  const [showEmojis, setShowEmojis] = useState(false);
   const endRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -47,6 +72,7 @@ export function ChatPanel({
   async function submitText(text: string) {
     const trimmed = text.trim();
     if (!trimmed || sending || !canSend) return;
+    setShowEmojis(false);
     const ok = await onSend(trimmed);
     if (ok) {
       setDraft("");
@@ -56,6 +82,11 @@ export function ChatPanel({
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     await submitText(draft);
+  }
+
+  function handleInsertEmoji(emoji: string) {
+    setDraft((prev) => (prev + emoji).slice(0, 300));
+    inputRef.current?.focus();
   }
 
   return (
@@ -101,6 +132,7 @@ export function ChatPanel({
           messages.map((msg) => {
             const isMine = myPlayerId !== null && msg.senderId === myPlayerId;
             const theme = PLAYER_COLORS[msg.senderColor] ?? PLAYER_COLORS.coral;
+            const bigEmoji = isEmojiOnly(msg.text);
 
             return (
               <div
@@ -118,16 +150,22 @@ export function ChatPanel({
                     {formatTime(msg.timestamp)}
                   </span>
                 </div>
-                <div
-                  className={[
-                    "max-w-[85%] break-words rounded-2xl border px-3 py-2 text-xs leading-relaxed",
-                    isMine
-                      ? `${theme.bgSoft} ${theme.border} text-slate-100 rounded-tr-sm`
-                      : "border-slate-800 bg-slate-800/80 text-slate-200 rounded-tl-sm",
-                  ].join(" ")}
-                >
-                  {msg.text}
-                </div>
+                {bigEmoji ? (
+                  <div className="px-1 py-0.5 text-2xl leading-none tracking-wide">
+                    {msg.text}
+                  </div>
+                ) : (
+                  <div
+                    className={[
+                      "max-w-[85%] break-words rounded-2xl border px-3 py-2 text-xs leading-relaxed",
+                      isMine
+                        ? `${theme.bgSoft} ${theme.border} text-slate-100 rounded-tr-sm`
+                        : "border-slate-800 bg-slate-800/80 text-slate-200 rounded-tl-sm",
+                    ].join(" ")}
+                  >
+                    {msg.text}
+                  </div>
+                )}
               </div>
             );
           })
@@ -135,9 +173,25 @@ export function ChatPanel({
         <div ref={endRef} />
       </div>
 
-      {/* Input / Quick Replies */}
+      {/* Input / Quick Replies / Emoji Picker */}
       {canSend ? (
         <div className="border-t border-slate-800/90 bg-slate-950/50 p-3 space-y-2.5">
+          {showEmojis && (
+            <div className="grid grid-cols-6 gap-1 rounded-2xl border border-slate-800 bg-slate-900/95 p-2 shadow-inner">
+              {EMOJI_PALETTE.map((emoji) => (
+                <button
+                  key={emoji}
+                  type="button"
+                  onClick={() => handleInsertEmoji(emoji)}
+                  className="flex h-8 w-full items-center justify-center rounded-lg text-base hover:bg-slate-800 active:scale-95 transition-transform cursor-pointer"
+                  aria-label={`Insert ${emoji}`}
+                >
+                  {emoji}
+                </button>
+              ))}
+            </div>
+          )}
+
           <div className="flex flex-wrap gap-1.5">
             {QUICK_REPLIES.map((phrase) => (
               <button
@@ -152,14 +206,29 @@ export function ChatPanel({
             ))}
           </div>
 
-          <form onSubmit={handleSubmit} className="flex items-center gap-2">
+          <form onSubmit={handleSubmit} className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowEmojis((v) => !v)}
+              className={[
+                "flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border transition-colors cursor-pointer",
+                showEmojis
+                  ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
+                  : "border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-700 hover:text-slate-200",
+              ].join(" ")}
+              aria-label="Toggle emoji picker"
+              title="Emojis"
+            >
+              <Smile className="h-4 w-4" />
+            </button>
             <input
+              ref={inputRef}
               type="text"
               maxLength={300}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               placeholder="Type a message..."
-              className="flex-1 rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-slate-600 focus:outline-none focus:ring-2 focus:ring-slate-600/20"
+              className="flex-1 min-w-0 rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-slate-600 focus:outline-none focus:ring-2 focus:ring-slate-600/20"
             />
             <button
               type="submit"
