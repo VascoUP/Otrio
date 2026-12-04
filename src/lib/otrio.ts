@@ -39,6 +39,15 @@ export interface MoveRecord {
   timestamp: number;
 }
 
+export interface ChatMessage {
+  id: string;
+  senderId: PlayerId;
+  senderName: string;
+  senderColor: PlayerColor;
+  text: string;
+  timestamp: number;
+}
+
 export interface PublicPlayer {
   id: PlayerId;
   name: string;
@@ -65,6 +74,7 @@ export interface PublicRoomState {
     draws: number;
   };
   moves: MoveRecord[];
+  messages: ChatMessage[];
   rematchRequests: PlayerId[];
   version: number;
   createdAt: number;

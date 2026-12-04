@@ -7,6 +7,7 @@ import {
   Copy,
   HelpCircle,
   Home,
+  MessageCircle,
   RotateCcw,
   Share2,
   Trophy,
@@ -25,7 +26,13 @@ import {
   type PlayerId,
   type PublicRoomState,
 } from "@/lib/otrio";
-import { playJoinSound, playPlaceSound, playWinSound } from "@/lib/sound";
+import {
+  playChatSound,
+  playJoinSound,
+  playPlaceSound,
+  playWinSound,
+} from "@/lib/sound";
+import { ChatPanel } from "@/components/ChatPanel";
 import { OtrioBoard } from "@/components/OtrioBoard";
 import { OpponentInventoryStrip, PieceTray } from "@/components/PieceTray";
 import { RulesCard } from "@/components/RulesCard";
@@ -84,10 +91,17 @@ export function GameRoom({ roomId }: { roomId: string }) {
   const [copied, setCopied] = useState(false);
   const [muted, setMuted] = useState(false);
   const [showRules, setShowRules] = useState(false);
+  const [sendingChat, setSendingChat] = useState(false);
+  const [mobileChatOpen, setMobileChatOpen] = useState(false);
+  const [unreadChat, setUnreadChat] = useState(0);
 
   const prevRoomRef = useRef<PublicRoomState | null>(null);
   const mutedRef = useRef(muted);
   mutedRef.current = muted;
+  const seatRef = useRef<StoredSeat | null>(seat);
+  seatRef.current = seat;
+  const mobileChatOpenRef = useRef(mobileChatOpen);
+  mobileChatOpenRef.current = mobileChatOpen;
 
   const inviteUrl =
     typeof window !== "undefined"
@@ -184,20 +198,41 @@ export function GameRoom({ roomId }: { roomId: string }) {
             return current;
           }
 
-          // Audio feedback for state transitions
-          if (!mutedRef.current && current) {
-            if (!current.players[2] && incoming.players[2]) {
-              playJoinSound();
-            } else if (
-              current.status !== "finished" &&
-              incoming.status === "finished" &&
-              incoming.winner !== "draw"
-            ) {
-              playWinSound();
-            } else if (incoming.moves.length > current.moves.length) {
-              const latest = incoming.moves[incoming.moves.length - 1];
-              if (latest) {
-                playPlaceSound(latest.size);
+          // Audio & unread feedback for state transitions
+          if (current) {
+            const prevMsgCount = current.messages?.length ?? 0;
+            const nextMessages = incoming.messages ?? [];
+            const addedCount = nextMessages.length - prevMsgCount;
+
+            if (addedCount > 0) {
+              const latestMsg = nextMessages[nextMessages.length - 1];
+              const isFromOther =
+                !seatRef.current || latestMsg?.senderId !== seatRef.current.playerId;
+
+              if (isFromOther) {
+                if (!mobileChatOpenRef.current) {
+                  setUnreadChat((c) => c + addedCount);
+                }
+                if (!mutedRef.current) {
+                  playChatSound();
+                }
+              }
+            }
+
+            if (!mutedRef.current) {
+              if (!current.players[2] && incoming.players[2]) {
+                playJoinSound();
+              } else if (
+                current.status !== "finished" &&
+                incoming.status === "finished" &&
+                incoming.winner !== "draw"
+              ) {
+                playWinSound();
+              } else if (incoming.moves.length > current.moves.length) {
+                const latest = incoming.moves[incoming.moves.length - 1];
+                if (latest) {
+                  playPlaceSound(latest.size);
+                }
               }
             }
           }
@@ -362,6 +397,38 @@ export function GameRoom({ roomId }: { roomId: string }) {
     }
   };
 
+  const handleSendChat = useCallback(
+    async (text: string): Promise<boolean> => {
+      if (!seat || sendingChat) return false;
+      setSendingChat(true);
+      setActionError(null);
+      try {
+        const res = await fetch(`/api/rooms/${normalizedRoomId}/chat`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token: seat.token, text }),
+        });
+        const data = (await res.json()) as {
+          room?: PublicRoomState;
+          error?: string;
+        };
+        if (!res.ok || !data.room) {
+          throw new Error(data.error || "Could not send message.");
+        }
+        setRoom(data.room);
+        return true;
+      } catch (err) {
+        setActionError(
+          err instanceof Error ? err.message : "Could not send message."
+        );
+        return false;
+      } finally {
+        setSendingChat(false);
+      }
+    },
+    [seat, sendingChat, normalizedRoomId]
+  );
+
   const copyInviteLink = async () => {
     try {
       await navigator.clipboard.writeText(inviteUrl);
@@ -454,7 +521,7 @@ export function GameRoom({ roomId }: { roomId: string }) {
     opponentId !== null && room.rematchRequests.includes(opponentId);
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-2xl flex-col px-4 py-5 sm:py-7 gap-5">
+    <main className="mx-auto flex min-h-screen max-w-2xl lg:max-w-5xl flex-col px-4 py-5 sm:py-7 gap-5">
       {/* Top Bar */}
       <header className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
@@ -511,6 +578,24 @@ export function GameRoom({ roomId }: { roomId: string }) {
 
           <button
             type="button"
+            onClick={() => {
+              setMobileChatOpen(true);
+              setUnreadChat(0);
+            }}
+            className="relative flex lg:hidden h-9 items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/80 px-2.5 text-xs font-medium text-slate-200 hover:border-slate-700 hover:bg-slate-800 transition-colors cursor-pointer"
+            title="Open chat"
+          >
+            <MessageCircle className="h-4 w-4" />
+            <span className="hidden sm:inline">Chat</span>
+            {unreadChat > 0 && (
+              <span className="absolute -right-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white shadow">
+                {unreadChat > 9 ? "9+" : unreadChat}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={() => setMuted((m) => !m)}
             className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-800 bg-slate-900/80 text-slate-300 hover:border-slate-700 hover:text-white transition-colors cursor-pointer"
             title={muted ? "Unmute sounds" : "Mute sounds"}
@@ -533,7 +618,9 @@ export function GameRoom({ roomId }: { roomId: string }) {
         </div>
       </header>
 
-      {/* Friend Join Prompt */}
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_320px] gap-6 items-start">
+        <div className="flex flex-col gap-5 min-w-0">
+          {/* Friend Join Prompt */}
       {needsToJoin && (
         <section className="rounded-3xl border border-teal-500/30 bg-slate-900/90 p-6 shadow-2xl space-y-4">
           <div className="flex items-center gap-3">
@@ -802,6 +889,42 @@ export function GameRoom({ roomId }: { roomId: string }) {
               color={playerColors[opponentId]}
             />
           )}
+        </div>
+      )}
+        </div>
+
+        {/* Desktop Side Chat Panel */}
+        <aside className="hidden lg:block sticky top-6">
+          <ChatPanel
+            messages={room.messages ?? []}
+            myPlayerId={seat?.playerId ?? null}
+            canSend={seat !== null}
+            sending={sendingChat}
+            onSend={handleSendChat}
+          />
+        </aside>
+      </div>
+
+      {/* Mobile Chat Drawer */}
+      {mobileChatOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4 backdrop-blur-sm lg:hidden"
+          onClick={() => setMobileChatOpen(false)}
+        >
+          <div
+            className="w-full sm:max-w-md"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <ChatPanel
+              messages={room.messages ?? []}
+              myPlayerId={seat?.playerId ?? null}
+              canSend={seat !== null}
+              sending={sendingChat}
+              onSend={handleSendChat}
+              onClose={() => setMobileChatOpen(false)}
+              className="rounded-b-none sm:rounded-b-3xl"
+            />
+          </div>
         </div>
       )}
 

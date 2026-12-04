@@ -6,6 +6,7 @@ import {
   getOpponent,
   hasAnyLegalMove,
   isValidMove,
+  type ChatMessage,
   type PieceSize,
   type PlayerColor,
   type PlayerId,
@@ -29,6 +30,8 @@ type RoomListener = (room: PublicRoomState) => void;
 const ROOM_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const ROOM_TTL_SECONDS = 24 * 60 * 60;
 const ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const MAX_CHAT_MESSAGES = 100;
+const MAX_CHAT_LENGTH = 300;
 
 const globalStore = globalThis as unknown as {
   __otrioRooms?: Map<string, InternalRoom>;
@@ -186,6 +189,7 @@ export function toPublicRoom(room: InternalRoom): PublicRoomState {
     },
     scores: room.scores,
     moves: room.moves,
+    messages: room.messages ?? [],
     rematchRequests: room.rematchRequests,
     version: room.version,
     createdAt: room.createdAt,
@@ -257,6 +261,7 @@ export async function createRoom(
     },
     scores: { 1: 0, 2: 0, draws: 0 },
     moves: [],
+    messages: [],
     rematchRequests: [],
     version: 0,
     createdAt: now,
@@ -478,6 +483,48 @@ export async function requestRematch(
     room.moves = [];
     room.rematchRequests = [];
   }
+
+  await saveRoom(room);
+  return { room: toPublicRoom(room) };
+}
+
+export async function sendChatMessage(
+  roomId: string,
+  token: string,
+  text: string
+): Promise<{ room: PublicRoomState } | { error: string; status: number }> {
+  const room = await loadRoom(roomId);
+  if (!room) {
+    return { error: "Game room not found.", status: 404 };
+  }
+
+  const playerId: PlayerId | null =
+    room.players[1]?.token === token
+      ? 1
+      : room.players[2]?.token === token
+        ? 2
+        : null;
+
+  if (!playerId) {
+    return { error: "Only active players can send chat messages.", status: 403 };
+  }
+
+  const trimmed = text.trim().slice(0, MAX_CHAT_LENGTH);
+  if (!trimmed) {
+    return { error: "Message cannot be empty.", status: 400 };
+  }
+
+  const sender = room.players[playerId]!;
+  const message: ChatMessage = {
+    id: crypto.randomBytes(8).toString("hex"),
+    senderId: playerId,
+    senderName: sender.name,
+    senderColor: sender.color,
+    text: trimmed,
+    timestamp: Date.now(),
+  };
+
+  room.messages = [...(room.messages ?? []), message].slice(-MAX_CHAT_MESSAGES);
 
   await saveRoom(room);
   return { room: toPublicRoom(room) };
